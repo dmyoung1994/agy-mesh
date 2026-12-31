@@ -64,6 +64,14 @@ def test_daemon_auth_and_mcp_protocol():
         r_http_mcp = http_json(base, cfg["token"], "POST", "/mcp", {"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
         assert len(r_http_mcp["result"]["tools"]) == 7
 
+        # 6. Code Mode Python SDK (`Mesh`) + parallel fanout_exec
+        from agy_mesh import Mesh
+        m = Mesh(cfg=cfg)
+        assert m.peers()["peers"][0]["online"] is True
+        fan = m.fanout_exec(["test-node"], "echo codemode_ok")
+        assert fan["test-node"]["exitCode"] == 0
+        assert "codemode_ok" in fan["test-node"]["stdout"]
+
         print("ALL_MESH_UNIT_TESTS_PASSED")
     finally:
         srv.shutdown()

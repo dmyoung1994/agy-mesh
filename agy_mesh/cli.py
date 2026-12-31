@@ -51,6 +51,46 @@ def _install_mcp(repo_root: Path) -> None:
         print(f"Note: Could not register via agy CLI ({exc}); App config is written.")
 
 
+def _uninstall_mcp() -> None:
+    # 1. Remove from ~/.gemini/config/mcp_config.json
+    app_cfg_path = Path.home() / ".gemini" / "config" / "mcp_config.json"
+    if app_cfg_path.exists():
+        raw_cfg = app_cfg_path.read_text(encoding="utf-8").strip()
+        data = json.loads(raw_cfg) if raw_cfg else {}
+        servers = data.get("mcpServers", {})
+        if "agy-mesh" in servers:
+            del servers["agy-mesh"]
+            app_cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            print(f"Removed agy-mesh from Antigravity App MCP config: {app_cfg_path}")
+        else:
+            print(f"agy-mesh was not present in {app_cfg_path}")
+
+    # 2. Remove from Antigravity CLI (`agy mcp remove`)
+    agy_bin = default_agy_bin()
+    try:
+        proc = subprocess.run(
+            [agy_bin, "mcp", "remove", "agy-mesh"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0:
+            print(f"Removed agy-mesh from Antigravity CLI via `{agy_bin} mcp remove`")
+    except Exception:
+        pass
+
+
+def _install_skill(repo_root: Path) -> None:
+    src = repo_root / "skills" / "agy-mesh" / "SKILL.md"
+    if not src.exists():
+        raise FileNotFoundError(f"Skill template not found at {src}")
+    dst_dir = Path.home() / ".gemini" / "antigravity" / "skills" / "agy-mesh"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / "SKILL.md"
+    dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    print(f"Installed zero-token Code Mode skill to {dst}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="agy-mesh",
@@ -67,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("daemon", help="Run the LAN ACP + MCP peer daemon")
     sub.add_parser("mcp", help="Run the stdio MCP server")
+    sub.add_parser("install-skill", help="Install zero-token Code Mode SKILL.md into ~/.gemini/antigravity/skills")
     sub.add_parser("install-mcp", help="Register agy-mesh MCP server in Antigravity App & CLI")
+    sub.add_parser("uninstall-mcp", help="Remove agy-mesh MCP server (use Code Mode Skill + CLI instead)")
     sub.add_parser("peers", help="Check health of all configured peers")
 
     p_ls = sub.add_parser("sessions", help="List sessions on a peer")
@@ -129,8 +171,16 @@ def main(argv: list[str] | None = None) -> int:
         run_mcp_stdio()
         return 0
 
+    if args.cmd == "install-skill":
+        _install_skill(Path(__file__).resolve().parent.parent)
+        return 0
+
     if args.cmd == "install-mcp":
         _install_mcp(Path(__file__).resolve().parent.parent)
+        return 0
+
+    if args.cmd == "uninstall-mcp":
+        _uninstall_mcp()
         return 0
 
     if args.cmd == "peers":

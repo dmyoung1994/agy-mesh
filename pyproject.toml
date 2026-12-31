@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agy-mesh"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-machine Antigravity session-to-session bridge powered by ACP (agy acp) and MCP"
 readme = "README.md"
 license = { file = "LICENSE" }

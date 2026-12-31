@@ -1,3 +1,6 @@
-"""agy-mesh: Cross-machine Antigravity session-to-session bridge (ACP + MCP)."""
+"""agy-mesh: Cross-machine Antigravity session-to-session bridge (ACP + Code Mode / MCP)."""
 
-__version__ = "0.1.0"
+from .client import Mesh
+
+__version__ = "0.2.0"
+__all__ = ["Mesh", "__version__"]

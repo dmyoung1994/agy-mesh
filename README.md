@@ -6,10 +6,10 @@ Zero external dependencies (pure Python 3 standard library). Works symmetrically
 
 ## Why `agy-mesh`?
 
-- **MCP on the calling side:** Every Antigravity App and CLI session automatically gets 7 native cross-machine tools (`mesh_list_peers`, `mesh_list_sessions`, `mesh_start_session`, `mesh_send_message`, `mesh_read_session`, `mesh_cancel_session`, `mesh_exec`).
+- **Code Mode (Recommended — zero MCP token tax):** Install the lightweight Antigravity `SKILL.md` (`install-skill`) and call `from agy_mesh import Mesh` or `agy-mesh` CLI directly. Normal chats pay **0 MCP schema tokens**, and multi-machine fan-out (`m.fanout(...)`) runs in a single turn.
+- **Optional MCP Mode:** Register `install-mcp` if you want 7 native MCP tools (`mesh_list_peers`, `mesh_list_sessions`, `mesh_start_session`, `mesh_send_message`, `mesh_read_session`, `mesh_cancel_session`, `mesh_exec`) or use the daemon's Streamable HTTP endpoint (`POST /mcp`).
 - **ACP (`agy acp`) on the target machine:** Each peer daemon wraps Google Antigravity's native [Agent Client Protocol](https://agentclientprotocol.com) JSON-RPC server (`agy acp`) for stateful multi-turn sessions (`session/new`, `session/prompt`, `session/list`, `session/resume`, `session/cancel`) with structured streaming updates.
 - **Desktop App visibility:** Also reads Antigravity Desktop App conversation transcripts (`~/.gemini/antigravity/brain/*`) so you can inspect active GUI sessions from any other machine.
-- **Streamable HTTP MCP included:** Each daemon also serves `POST /mcp` directly in addition to the local stdio launcher `run_mcp.py`.
 
 ```text
 ┌─────────────────────────────┐         LAN / Tailscale (Bearer Auth)         ┌─────────────────────────────┐
@@ -31,10 +31,12 @@ Zero external dependencies (pure Python 3 standard library). Works symmetrically
 ```bash
 git clone https://github.com/dmyoung1994/agy-mesh.git
 cd agy-mesh
+pip install -e .
 
-python -m agy_mesh init --name windows --peer mac=http://192.168.1.20:7433
-python -m agy_mesh install-mcp
-python -m agy_mesh daemon
+agy-mesh init --name windows --peer mac=http://192.168.1.20:7433
+agy-mesh install-skill        # Zero-token Code Mode (recommended)
+# agy-mesh install-mcp        # Optional: register always-on MCP tools instead
+agy-mesh daemon
 ```
 
 Copy the auto-generated shared `token` from `~/.agy-mesh/config.json`.
@@ -48,16 +50,26 @@ curl -fsSL -H "Authorization: Bearer <SHARED_TOKEN>" \
 cd ~/agy-mesh
 
 python3 -m agy_mesh init --name mac --token <SHARED_TOKEN> --peer windows=http://192.168.1.10:7433
-python3 -m agy_mesh install-mcp
+python3 -m agy_mesh install-skill
 nohup python3 -m agy_mesh daemon > ~/.agy-mesh/daemon.log 2>&1 </dev/null &
 ```
 
-> **Note:** `install-mcp` registers `agy-mesh` in both `~/.gemini/config/mcp_config.json` (Antigravity Desktop App) and `agy mcp add` (Antigravity CLI). Start a new conversation (or refresh **MCP Servers** in Antigravity) to see the tools immediately.
+> **Switching from MCP to Code Mode:** Run `agy-mesh install-skill && agy-mesh uninstall-mcp` to remove the always-on MCP server from `~/.gemini/config/mcp_config.json` and `agy mcp list`.
 
-### 3. Optional editable CLI install
-```bash
-pip install -e .
-agy-mesh peers
+## Code Mode Python SDK
+
+```python
+from agy_mesh import Mesh
+
+m = Mesh()
+print(m.peers())
+
+# Multi-turn stateful ACP session on Mac
+r1 = m.start("mac", "Check disk space and git status in ~/project", cwd="~/project")
+r2 = m.send("mac", r1["sessionId"], "Summarize any uncommitted files")
+
+# Parallel fan-out across machines in one turn
+results = m.fanout(["windows", "mac"], "Report hostname, OS version, and uptime")
 ```
 
 ## MCP Tools Exposed

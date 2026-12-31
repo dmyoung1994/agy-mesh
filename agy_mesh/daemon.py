@@ -111,7 +111,7 @@ class MeshRequestHandler(BaseHTTPRequestHandler):
                 repo_root = Path(__file__).resolve().parent.parent
                 buf = io.BytesIO()
                 with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-                    for rel in ("README.md", "run_mcp.py", "agy_mesh", "tests"):
+                    for rel in ("README.md", "LICENSE", "pyproject.toml", "run_mcp.py", "agy_mesh", "skills", "tests"):
                         p = repo_root / rel
                         if p.exists():
                             tf.add(
