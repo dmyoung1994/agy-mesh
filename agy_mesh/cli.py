@@ -1,0 +1,203 @@
+"""CLI entrypoint for agy-mesh (init, daemon, mcp, install-mcp, peers, sessions, start, send, read, exec)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from .config import default_agy_bin, default_machine_name, detect_lan_ip, load_config, save_config
+from .daemon import run_daemon
+from .mcp_server import run_mcp_stdio
+from .mcp_tools import execute_tool
+
+
+def _install_mcp(repo_root: Path) -> None:
+    py_exe = sys.executable
+    mcp_entry = str(repo_root / "run_mcp.py")
+
+    # 1. Global Antigravity Desktop App config: ~/.gemini/config/mcp_config.json
+    app_cfg_path = Path.home() / ".gemini" / "config" / "mcp_config.json"
+    app_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    if app_cfg_path.exists():
+        raw_cfg = app_cfg_path.read_text(encoding="utf-8").strip()
+        data = json.loads(raw_cfg) if raw_cfg else {}
+    else:
+        data = {}
+    servers = data.setdefault("mcpServers", {})
+    servers["agy-mesh"] = {
+        "command": py_exe,
+        "args": [mcp_entry],
+    }
+    app_cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"Registered agy-mesh in Antigravity App MCP config: {app_cfg_path}")
+
+    # 2. Antigravity CLI (`agy mcp add`)
+    agy_bin = default_agy_bin()
+    try:
+        proc = subprocess.run(
+            [agy_bin, "mcp", "add", "agy-mesh", py_exe, mcp_entry],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0:
+            print(f"Registered agy-mesh in Antigravity CLI via `{agy_bin} mcp add`")
+        else:
+            print(f"Note: `{agy_bin} mcp add` returned {proc.returncode}: {proc.stderr.strip()}")
+    except Exception as exc:
+        print(f"Note: Could not register via agy CLI ({exc}); App config is written.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="agy-mesh",
+        description="Cross-machine Antigravity session-to-session bridge (ACP + MCP)",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_init = sub.add_parser("init", help="Create/update ~/.agy-mesh/config.json")
+    p_init.add_argument("--name", default=default_machine_name())
+    p_init.add_argument("--port", type=int, default=7433)
+    p_init.add_argument("--token", default=None, help="Shared bearer token (auto-generated if omitted)")
+    p_init.add_argument("--peer", action="append", default=[], help="Peer entry NAME=http://IP:PORT")
+    p_init.add_argument("--no-exec", action="store_true", help="Disable /exec direct shell tool")
+
+    sub.add_parser("daemon", help="Run the LAN ACP + MCP peer daemon")
+    sub.add_parser("mcp", help="Run the stdio MCP server")
+    sub.add_parser("install-mcp", help="Register agy-mesh MCP server in Antigravity App & CLI")
+    sub.add_parser("peers", help="Check health of all configured peers")
+
+    p_ls = sub.add_parser("sessions", help="List sessions on a peer")
+    p_ls.add_argument("peer", nargs="?", default="local")
+    p_ls.add_argument("--source", choices=["all", "acp", "app"], default="all")
+
+    p_start = sub.add_parser("start", help="Start a new ACP session on a peer")
+    p_start.add_argument("peer")
+    p_start.add_argument("prompt")
+    p_start.add_argument("--cwd", default=None)
+    p_start.add_argument("--model", default=None)
+    p_start.add_argument("--async", dest="is_async", action="store_true")
+    p_start.add_argument("--timeout", type=float, default=180.0)
+
+    p_send = sub.add_parser("send", help="Send a follow-up message to an ACP session")
+    p_send.add_argument("peer")
+    p_send.add_argument("session_id")
+    p_send.add_argument("message")
+    p_send.add_argument("--async", dest="is_async", action="store_true")
+    p_send.add_argument("--timeout", type=float, default=180.0)
+
+    p_read = sub.add_parser("read", help="Read an ACP or App session on a peer")
+    p_read.add_argument("peer")
+    p_read.add_argument("session_id")
+    p_read.add_argument("--source", choices=["auto", "acp", "app"], default="auto")
+    p_read.add_argument("--tail", type=int, default=10)
+
+    p_exec = sub.add_parser("exec", help="Run a quick shell command on a peer")
+    p_exec.add_argument("peer")
+    p_exec.add_argument("command")
+    p_exec.add_argument("--cwd", default=None)
+    p_exec.add_argument("--timeout", type=float, default=30.0)
+
+    args = parser.parse_args(argv)
+
+    if args.cmd == "init":
+        cfg = load_config()
+        cfg["name"] = args.name
+        cfg["port"] = args.port
+        if args.token:
+            cfg["token"] = args.token
+        cfg["allow_exec"] = not args.no_exec
+        cfg.setdefault("peers", {})[args.name] = f"http://{detect_lan_ip()}:{args.port}"
+        for item in args.peer:
+            if "=" not in item:
+                raise SystemExit(f"Invalid --peer '{item}', expected NAME=http://IP:PORT")
+            k, v = item.split("=", 1)
+            cfg["peers"][k.strip()] = v.strip().rstrip("/")
+        path = save_config(cfg)
+        print(f"Saved config to {path}")
+        print(json.dumps({**cfg, "token": cfg["token"][:8] + "…"}, indent=2))
+        return 0
+
+    if args.cmd == "daemon":
+        run_daemon()
+        return 0
+
+    if args.cmd == "mcp":
+        run_mcp_stdio()
+        return 0
+
+    if args.cmd == "install-mcp":
+        _install_mcp(Path(__file__).resolve().parent.parent)
+        return 0
+
+    if args.cmd == "peers":
+        print(json.dumps(execute_tool("mesh_list_peers", {}), indent=2))
+        return 0
+
+    if args.cmd == "sessions":
+        print(json.dumps(execute_tool("mesh_list_sessions", {"peer": args.peer, "source": args.source}), indent=2))
+        return 0
+
+    if args.cmd == "start":
+        out = execute_tool(
+            "mesh_start_session",
+            {
+                "peer": args.peer,
+                "prompt": args.prompt,
+                "cwd": args.cwd,
+                "model": args.model,
+                "wait": not args.is_async,
+                "timeout_s": args.timeout,
+            },
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+
+    if args.cmd == "send":
+        out = execute_tool(
+            "mesh_send_message",
+            {
+                "peer": args.peer,
+                "session_id": args.session_id,
+                "message": args.message,
+                "wait": not args.is_async,
+                "timeout_s": args.timeout,
+            },
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+
+    if args.cmd == "read":
+        out = execute_tool(
+            "mesh_read_session",
+            {
+                "peer": args.peer,
+                "session_id": args.session_id,
+                "source": args.source,
+                "tail": args.tail,
+            },
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+
+    if args.cmd == "exec":
+        out = execute_tool(
+            "mesh_exec",
+            {
+                "peer": args.peer,
+                "command": args.command,
+                "cwd": args.cwd,
+                "timeout_s": args.timeout,
+            },
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
