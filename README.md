@@ -8,6 +8,7 @@ Zero external dependencies (pure Python 3 standard library). Works symmetrically
 
 - **Zero-Token Code Mode (Default):** Install the lightweight Antigravity `SKILL.md` (`install-skill`) and use `from agy_mesh import Mesh` or the `agy-mesh` CLI directly. Unrelated chats pay **0 tool-schema tokens**, and multi-machine fan-out (`m.fanout(...)`) runs in a single turn.
 - **Native ACP (`agy acp`) on every peer:** Each peer daemon wraps Google Antigravity's native [Agent Client Protocol](https://agentclientprotocol.com) JSON-RPC server (`agy acp`) for persistent, stateful multi-turn sessions (`session/new`, `session/prompt`, `session/list`, `session/resume`, `session/cancel`) with structured streaming updates.
+- **Automatic LAN IP Sync (`v0.3.0`):** Daemons exchange HMAC-SHA256 signed UDP LAN beacons (`:7433`, every 10 s) plus HTTP `POST /announce` on IP changes — automatically updating `~/.agy-mesh/config.json` across sleep/wake and DHCP IP rotation without static IPs or `.local` mDNS.
 - **Desktop App visibility:** Also reads Antigravity Desktop App conversation transcripts (`~/.gemini/antigravity/brain/*`) so you can inspect active GUI sessions from any other machine.
 - **Optional MCP compatibility:** If you use an environment without shell access, an optional stdio & Streamable HTTP MCP adapter is still included.
 

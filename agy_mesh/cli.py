@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .config import default_agy_bin, default_machine_name, detect_lan_ip, load_config, save_config
+from .config import default_agy_bin, default_machine_name, detect_lan_ip, load_config, sanitize_peer_url, save_config
 from .daemon import run_daemon
 from .mcp_server import run_mcp_stdio
 from .mcp_tools import execute_tool
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             if "=" not in item:
                 raise SystemExit(f"Invalid --peer '{item}', expected NAME=http://IP:PORT")
             k, v = item.split("=", 1)
-            cfg["peers"][k.strip()] = v.strip().rstrip("/")
+            cfg["peers"][k.strip()] = sanitize_peer_url(v)
         path = save_config(cfg)
         print(f"Saved config to {path}")
         print(json.dumps({**cfg, "token": cfg["token"][:8] + "…"}, indent=2))

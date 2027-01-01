@@ -8,6 +8,8 @@ import platform
 import secrets
 import shutil
 import socket
+import tempfile
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +17,15 @@ from typing import Any, Dict, Optional
 
 DEFAULT_PORT = 7433
 DEFAULT_CONFIG_PATH = Path.home() / ".agy-mesh" / "config.json"
+_CONFIG_LOCK = threading.Lock()
+
+
+def sanitize_peer_url(url: str) -> str:
+    """Normalize a peer base URL, stripping whitespace and stray trailing slashes/backslashes."""
+    clean = str(url).strip().rstrip("/\\")
+    if clean and "://" not in clean:
+        clean = "http://" + clean
+    return clean
 
 
 def config_path() -> Path:
@@ -83,19 +94,49 @@ def load_config() -> Dict[str, Any]:
     data.setdefault("agy_bin", default_agy_bin())
     data.setdefault("acp_flags", ["--dangerously-skip-permissions"])
     data.setdefault("allow_exec", True)
-    data.setdefault("peers", {})
+    data.setdefault("auto_discovery", True)
+    raw_peers = data.get("peers") or {}
+    data["peers"] = {k.strip(): sanitize_peer_url(v) for k, v in raw_peers.items() if str(v).strip()}
     return data
 
 
 def save_config(cfg: Dict[str, Any]) -> Path:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(path, 0o600)
-    except Exception:
-        pass
+    text = json.dumps(cfg, indent=2) + "\n"
+    with _CONFIG_LOCK:
+        fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
     return path
+
+
+def update_peer_url(cfg: Dict[str, Any], name: str, url: str, *, persist: bool = True) -> bool:
+    """Thread-safely update a peer's URL in cfg (and persist to config.json if changed)."""
+    clean_name = name.strip()
+    clean_url = sanitize_peer_url(url)
+    if not clean_name or not clean_url:
+        return False
+    with _CONFIG_LOCK:
+        peers = cfg.setdefault("peers", {})
+        if peers.get(clean_name) == clean_url:
+            return False
+        peers[clean_name] = clean_url
+    if persist:
+        save_config(cfg)
+    return True
 
 
 def resolve_peer_url(cfg: Dict[str, Any], peer: Optional[str]) -> str:
@@ -105,13 +146,13 @@ def resolve_peer_url(cfg: Dict[str, Any], peer: Optional[str]) -> str:
     if not peer or peer in ("local", "self", local_name):
         return local_url
     if peer.startswith("http://") or peer.startswith("https://"):
-        return peer.rstrip("/")
+        return sanitize_peer_url(peer)
     if peer in peers:
-        return peers[peer].rstrip("/")
+        return sanitize_peer_url(peers[peer])
     # Case-insensitive fallback
     lower_map = {k.lower(): v for k, v in peers.items()}
     if peer.lower() in lower_map:
-        return lower_map[peer.lower()].rstrip("/")
+        return sanitize_peer_url(lower_map[peer.lower()])
     raise KeyError(
         f"Unknown peer '{peer}'. Configured peers: {', '.join(sorted(peers.keys())) or '(none)'}"
     )

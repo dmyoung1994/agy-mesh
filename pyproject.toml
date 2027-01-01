@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agy-mesh"
-version = "0.2.0"
-description = "Cross-machine Antigravity session-to-session messaging powered by ACP (agy acp) and zero-token Code Mode"
+version = "0.3.0"
+description = "Cross-machine Antigravity session-to-session bridge powered by ACP (agy acp) and MCP"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"

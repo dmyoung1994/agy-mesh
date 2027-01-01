@@ -19,7 +19,8 @@ from typing import Any, Dict, Optional
 from . import __version__
 from .acp_manager import ACPManager
 from .app_sessions import list_app_sessions, read_app_session
-from .config import load_config
+from .config import detect_lan_ip, load_config, sanitize_peer_url, update_peer_url
+from .discovery import PeerDiscovery
 from .mcp_tools import handle_mcp_jsonrpc
 
 
@@ -27,12 +28,22 @@ class MeshServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, cfg: Dict[str, Any]) -> None:
+    def __init__(
+        self,
+        cfg: Dict[str, Any],
+        *,
+        enable_discovery: bool = False,
+        persist_config: bool = True,
+    ) -> None:
         self.cfg = cfg
+        self.persist_config = persist_config
         self.started_at = time.time()
         self.acp = ACPManager(
             agy_bin=cfg.get("agy_bin", "agy"),
             acp_flags=cfg.get("acp_flags", ["--dangerously-skip-permissions"]),
+        )
+        self.discovery: Optional[PeerDiscovery] = (
+            PeerDiscovery(cfg, persist=persist_config) if enable_discovery else None
         )
         host = cfg.get("host", "0.0.0.0")
         port = int(cfg.get("port", 7433))
@@ -100,7 +111,9 @@ class MeshRequestHandler(BaseHTTPRequestHandler):
                         "arch": platform.machine(),
                         "python": platform.python_version(),
                         "uptimeS": round(time.time() - self.server.started_at, 1),
+                        "lanIp": detect_lan_ip(),
                         "allowExec": bool(self.server.cfg.get("allow_exec", True)),
+                        "discovery": self.server.discovery.info() if self.server.discovery else {"enabled": False},
                         "acp": self.server.acp.info(),
                         "peers": sorted(self.server.cfg.get("peers", {}).keys()),
                     },
@@ -173,6 +186,44 @@ class MeshRequestHandler(BaseHTTPRequestHandler):
 
         try:
             body = self._read_json_body()
+
+            # Peer IP announce (auto-IP sync fallback when UDP broadcast isn't available)
+            if path == "/announce":
+                peer_name = str(body.get("name", "")).strip()
+                if not peer_name:
+                    self._send_json(400, {"error": "Missing 'name' field"})
+                    return
+                peer_port = int(body.get("port", self.server.cfg.get("port", 7433)))
+                client_ip = self.client_address[0]
+                if client_ip and not client_ip.startswith("127.") and client_ip != "::1":
+                    new_url = f"http://{client_ip}:{peer_port}"
+                elif body.get("url"):
+                    new_url = sanitize_peer_url(str(body["url"]))
+                else:
+                    new_url = f"http://{client_ip}:{peer_port}"
+                changed = False
+                if peer_name != self.server.cfg.get("name"):
+                    changed = update_peer_url(
+                        self.server.cfg,
+                        peer_name,
+                        new_url,
+                        persist=self.server.persist_config,
+                    )
+                    if changed:
+                        self.log_message("peer '%s' updated via /announce -> %s", peer_name, new_url)
+                self_name = self.server.cfg.get("name", "")
+                self_url = f"http://{detect_lan_ip()}:{int(self.server.cfg.get('port', 7433))}"
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "peer": peer_name,
+                        "url": new_url,
+                        "updated": changed,
+                        "self": {"name": self_name, "url": self_url},
+                    },
+                )
+                return
 
             # Streamable HTTP MCP endpoint
             if path == "/mcp":
@@ -268,11 +319,15 @@ class MeshRequestHandler(BaseHTTPRequestHandler):
 
 def run_daemon(cfg: Optional[Dict[str, Any]] = None) -> None:
     cfg = cfg or load_config()
-    srv = MeshServer(cfg)
+    auto_disc = bool(cfg.get("auto_discovery", True))
+    srv = MeshServer(cfg, enable_discovery=auto_disc, persist_config=True)
     host = cfg.get("host", "0.0.0.0")
     port = int(cfg.get("port", 7433))
+    if srv.discovery is not None:
+        srv.discovery.start()
     print(
-        f"agy-mesh daemon v{__version__} ({cfg.get('name')}) listening on http://{host}:{port}",
+        f"agy-mesh daemon v{__version__} ({cfg.get('name')}) listening on http://{host}:{port}"
+        + (f" (auto-discovery UDP :{srv.discovery.udp_port})" if srv.discovery else ""),
         flush=True,
     )
     try:
@@ -280,5 +335,7 @@ def run_daemon(cfg: Optional[Dict[str, Any]] = None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if srv.discovery is not None:
+            srv.discovery.stop()
         srv.acp.close()
         srv.server_close()
