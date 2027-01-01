@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import plistlib
 import subprocess
 import sys
 from pathlib import Path
@@ -91,6 +93,129 @@ def _install_skill(repo_root: Path) -> None:
     print(f"Installed zero-token Code Mode skill to {dst}")
 
 
+def _install_autostart(repo_root: Path, start_now: bool = True) -> None:
+    py_exe = str(Path(sys.executable).resolve())
+    cfg_dir = Path.home() / ".agy-mesh"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    log_path = cfg_dir / "daemon.log"
+
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+        startup_dir.mkdir(parents=True, exist_ok=True)
+        vbs_path = startup_dir / "agy-mesh-daemon.vbs"
+
+        cmd_path = cfg_dir / "start_daemon.cmd"
+        cmd_content = (
+            "@echo off\r\n"
+            f'set "PYTHONPATH={repo_root}"\r\n'
+            f'cd /d "{repo_root}"\r\n'
+            f'"{py_exe}" -u -m agy_mesh daemon >> "{log_path}" 2>&1\r\n'
+        )
+        cmd_path.write_text(cmd_content, encoding="utf-8")
+
+        vbs_content = (
+            'Set WshShell = CreateObject("WScript.Shell")\r\n'
+            f'WshShell.Run """{cmd_path}""", 0, False\r\n'
+            "Set WshShell = Nothing\r\n"
+        )
+        vbs_path.write_text(vbs_content, encoding="utf-8")
+        print(f"Installed Windows login autostart: {vbs_path}")
+        print(f"Launcher script: {cmd_path} (logs -> {log_path})")
+        if start_now:
+            subprocess.Popen(
+                ["wscript.exe", str(vbs_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+            print("Started agy-mesh daemon in background.")
+        return
+
+    if sys.platform == "darwin":
+        agents_dir = Path.home() / "Library" / "LaunchAgents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        plist_path = agents_dir / "com.agy-mesh.daemon.plist"
+        plist_data = {
+            "Label": "com.agy-mesh.daemon",
+            "ProgramArguments": [py_exe, "-u", "-m", "agy_mesh", "daemon"],
+            "WorkingDirectory": str(repo_root),
+            "EnvironmentVariables": {
+                "PYTHONPATH": str(repo_root),
+                "PATH": f"{Path.home() / '.local' / 'bin'}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            },
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(log_path),
+            "StandardErrorPath": str(log_path),
+        }
+        with plist_path.open("wb") as fh:
+            plistlib.dump(plist_data, fh)
+        print(f"Installed macOS LaunchAgent: {plist_path}")
+        if start_now:
+            uid = os.getuid()
+            subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(plist_path)], capture_output=True)
+            proc = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)], capture_output=True, text=True)
+            if proc.returncode == 0:
+                print("Loaded and started com.agy-mesh.daemon via launchctl.")
+            else:
+                print(f"Note: launchctl bootstrap returned {proc.returncode}: {proc.stderr.strip()}")
+        return
+
+    # Linux systemd --user
+    unit_dir = Path.home() / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    unit_path = unit_dir / "agy-mesh.service"
+    unit_content = (
+        "[Unit]\n"
+        "Description=agy-mesh cross-machine Antigravity peer daemon\n"
+        "After=network-online.target\n\n"
+        "[Service]\n"
+        f"WorkingDirectory={repo_root}\n"
+        f"Environment=PYTHONPATH={repo_root}\n"
+        f"ExecStart={py_exe} -u -m agy_mesh daemon\n"
+        "Restart=always\n"
+        "RestartSec=3\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+    unit_path.write_text(unit_content, encoding="utf-8")
+    print(f"Installed Linux systemd user unit: {unit_path}")
+    if start_now:
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+        proc = subprocess.run(["systemctl", "--user", "enable", "--now", "agy-mesh.service"], capture_output=True, text=True)
+        if proc.returncode == 0:
+            print("Enabled and started agy-mesh.service.")
+        else:
+            print(f"Note: systemctl returned {proc.returncode}: {proc.stderr.strip()}")
+
+
+def _uninstall_autostart() -> None:
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        vbs_path = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "agy-mesh-daemon.vbs"
+        cmd_path = Path.home() / ".agy-mesh" / "start_daemon.cmd"
+        for p in (vbs_path, cmd_path):
+            if p.exists():
+                p.unlink()
+                print(f"Removed {p}")
+        return
+    if sys.platform == "darwin":
+        plist_path = Path.home() / "Library" / "LaunchAgents" / "com.agy-mesh.daemon.plist"
+        if plist_path.exists():
+            subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(plist_path)], capture_output=True)
+            plist_path.unlink()
+            print(f"Unloaded and removed {plist_path}")
+        return
+    unit_path = Path.home() / ".config" / "systemd" / "user" / "agy-mesh.service"
+    if unit_path.exists():
+        subprocess.run(["systemctl", "--user", "disable", "--now", "agy-mesh.service"], capture_output=True)
+        unit_path.unlink()
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+        print(f"Disabled and removed {unit_path}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="agy-mesh",
@@ -106,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--no-exec", action="store_true", help="Disable /exec direct shell tool")
 
     sub.add_parser("daemon", help="Run the LAN ACP + MCP peer daemon")
+    p_auto = sub.add_parser("install-autostart", help="Start agy-mesh daemon automatically at login (Windows/macOS/Linux)")
+    p_auto.add_argument("--no-start", action="store_true", help="Install autostart entry without launching immediately")
+    sub.add_parser("uninstall-autostart", help="Remove login autostart entry for agy-mesh daemon")
     sub.add_parser("mcp", help="Run the stdio MCP server")
     sub.add_parser("install-skill", help="Install zero-token Code Mode SKILL.md into ~/.gemini/antigravity/skills")
     sub.add_parser("install-mcp", help="Register agy-mesh MCP server in Antigravity App & CLI")
@@ -165,6 +293,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "daemon":
         run_daemon()
+        return 0
+
+    if args.cmd == "install-autostart":
+        _install_autostart(Path(__file__).resolve().parent.parent, start_now=not args.no_start)
+        return 0
+
+    if args.cmd == "uninstall-autostart":
+        _uninstall_autostart()
         return 0
 
     if args.cmd == "mcp":

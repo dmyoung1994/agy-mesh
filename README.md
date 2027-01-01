@@ -35,7 +35,7 @@ cd agy-mesh
 
 python -m agy_mesh init --name windows --peer mac=http://192.168.1.20:7433
 python -m agy_mesh install-skill
-python -m agy_mesh daemon
+python -m agy_mesh install-autostart   # Starts now & auto-starts at login (Windows/macOS/Linux)
 ```
 
 Copy the auto-generated shared `token` from `~/.agy-mesh/config.json`.
@@ -50,7 +50,7 @@ cd ~/agy-mesh
 
 python3 -m agy_mesh init --name mac --token <SHARED_TOKEN> --peer windows=http://192.168.1.10:7433
 python3 -m agy_mesh install-skill
-nohup python3 -m agy_mesh daemon > ~/.agy-mesh/daemon.log 2>&1 </dev/null &
+python3 -m agy_mesh install-autostart   # Installs LaunchAgent / Startup / systemd & starts now
 ```
 
 ## Code Mode Python SDK
